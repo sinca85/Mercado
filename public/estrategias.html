@@ -1402,7 +1402,7 @@
 
     function getStrategyIdFromPath() {
       const parts = window.location.pathname.split('/').filter(Boolean);
-      if (parts[0] === 'estrategias' && parts[1]) return parts[1];
+      if (parts[0] === 'estrategias') return parts[1] ?? null;
       if (parts[0] && !['cotizaciones', 'login'].includes(parts[0])) return parts[0];
       return null;
     }
