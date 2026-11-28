@@ -31,6 +31,12 @@
   .price-chart .tradingview-widget-container__widget { width: 100%; height: calc(100% - 32px); min-height: 500px; }
   .price-chart iframe { display: block; width: 100% !important; height: 100% !important; min-height: 500px; border: 0; }
   .tradingview-widget-copyright { padding-top: 6px; font-size: .875rem; }
+  [data-iv="high"] { background: #392329; }
+  [data-iv="low"] { background: #17332c; }
+  [data-iv="high"] td:last-child { color: #ffaea8; font-weight: 700; }
+  [data-iv="low"] td:last-child { color: #a4dccc; font-weight: 700; }
+  .iv-high { color: #ffaea8; }
+  .iv-low { color: #a4dccc; }
   .option-group th { text-align: left; background: #20333b; color: #eaf1f4; }
   canvas { display: block; width: 100%; height: 250px; }
   .legend { display: flex; gap: 16px; flex-wrap: wrap; }
@@ -100,6 +106,7 @@
       <label>Tipo <select id="type"><option value="">Todos</option><option value="CALL">Calls</option><option value="PUT">Puts</option></select></label>
       <label>Vencimiento <select id="expiration"><option value="">Todos</option></select></label>
     </div>
+    <p class="legend" aria-label="Umbrales de volatilidad implícita"><span class="iv-high">Rojo · VI mayor a 60 %</span><span class="iv-low">Verde · VI menor a 45 %</span></p>
     <p class="muted" id="chain-status" role="status">Consultando opciones…</p>
     <div class="table" tabindex="0" aria-label="Cadena de opciones">
       <table>
@@ -200,6 +207,10 @@
       for (const option of group) {
         const row = body.insertRow();
         const iv = option.impliedVolatility;
+        if (hasSpot && Number.isFinite(iv)) {
+          if (iv > 0.60) row.dataset.iv = 'high';
+          if (iv < 0.45) row.dataset.iv = 'low';
+        }
         const values = [
           option.symbol, option.optionType, date(option.expiration), price(option.strike),
           price(option.bid), price(option.ask), price(option.last),
