@@ -23,12 +23,17 @@ async function ensureStore() {
 }
 
 async function readStore() {
-  await ensureStore();
+  if (!process.env.VERCEL) await ensureStore();
   const raw = await fs.readFile(STORE_PATH, 'utf8');
   return JSON.parse(raw || '{"strategies":{}}');
 }
 
 async function writeStore(store) {
+  if (process.env.VERCEL) {
+    const error = new Error('MongoDB no está disponible para guardar estrategias.');
+    error.status = 503;
+    throw error;
+  }
   await ensureStore();
   await fs.writeFile(STORE_PATH, JSON.stringify(store, null, 2));
 }
@@ -42,8 +47,9 @@ async function strategiesCollection() {
     mongoClient = mongoClient || new MongoClient(mongoUri);
     await mongoClient.connect();
     const db = mongoClient.db(process.env.MONGO_DB || process.env.MONGODB_DB || DEFAULT_DB_NAME);
-    mongoCollection = db.collection('strategies');
-    await mongoCollection.createIndex({ id: 1 }, { unique: true });
+    const collection = db.collection('strategies');
+    await collection.createIndex({ id: 1 }, { unique: true });
+    mongoCollection = collection;
     return mongoCollection;
   } catch (error) {
     if (!mongoWarningShown) {

@@ -26,6 +26,14 @@
   .filters { margin: 16px 0; }
   label { display: flex; align-items: center; gap: 8px; }
   .table { overflow-x: auto; }
+  .price-chart { width: 100%; height: clamp(390px, 65vh, 720px); margin-top: 16px; }
+  .price-chart .tradingview-widget-container__widget { width: 100%; height: calc(100% - 32px); }
+  .tradingview-widget-copyright { padding-top: 6px; font-size: .875rem; }
+  .option-group th { text-align: left; background: #20333b; color: #eaf1f4; }
+  canvas { display: block; width: 100%; height: 250px; }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; }
+  .macd { color: #a4dccc; }
+  .signal { color: #ffd083; }
   table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
   th, td { border-bottom: 1px solid #30414a; padding: 12px 10px; text-align: right; }
   th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
@@ -48,6 +56,37 @@
   </dl>
   <p class="muted" id="quote-status" role="status">Consultando cotización…</p>
   <p class="muted" id="local-status" role="status"></p>
+  <section aria-labelledby="price-chart-title">
+    <h2 id="price-chart-title">Precio diario del ADR</h2>
+    <div class="tradingview-widget-container price-chart">
+      <div class="tradingview-widget-container__widget"></div>
+      <div class="tradingview-widget-copyright">
+        <a href="https://www.tradingview.com/chart/?symbol=NASDAQ%3AGGAL" target="_blank" rel="noopener">Ver GGAL en TradingView</a>
+      </div>
+      <script src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
+      {
+        "autosize": true,
+        "symbol": "NASDAQ:GGAL",
+        "interval": "D",
+        "timezone": "exchange",
+        "theme": "dark",
+        "style": "1",
+        "locale": "es",
+        "withdateranges": true,
+        "hide_side_toolbar": false,
+        "allow_symbol_change": false,
+        "support_host": "https://www.tradingview.com"
+      }
+      </script>
+    </div>
+  </section>
+  <section aria-labelledby="macd-title">
+    <h2 id="macd-title">MACD diario</h2>
+    <p class="muted">GGAL · ADR Nasdaq · 12, 26, 9</p>
+    <p id="macd-status" class="muted" role="status">Consultando cierres diarios…</p>
+    <div class="legend"><span class="macd">MACD</span><span class="signal">Señal</span><span class="muted">Histograma</span></div>
+    <canvas id="macd-chart" role="img" aria-label="Gráfico del MACD diario" aria-describedby="macd-status"></canvas>
+  </section>
   <section aria-labelledby="options-title">
     <h2 id="options-title">Opciones de Galicia</h2>
     <div class="filters">
@@ -58,7 +97,8 @@
     <div class="table" tabindex="0" aria-label="Cadena de opciones">
       <table>
         <thead><tr><th>Especie</th><th>Tipo</th><th>Vencimiento</th><th>Strike</th><th>Compra</th><th>Venta</th><th>Último</th><th>VI estimada</th></tr></thead>
-        <tbody id="options"></tbody>
+        <tbody id="calls"></tbody>
+        <tbody id="puts"></tbody>
       </table>
     </div>
   </section>
@@ -72,6 +112,7 @@
   });
   let options = [];
   let hasSpot = false;
+  let macdPoints = [];
 
   function numeric(...values) {
     for (const value of values) {
@@ -130,24 +171,136 @@
     const rows = options.filter((option) =>
       (!type || option.optionType === type) && (!expiration || option.expiration === expiration)
     );
-    const body = byId('options');
-    body.replaceChildren();
+    byId('calls').replaceChildren();
+    byId('puts').replaceChildren();
     if (!rows.length) {
-      const cell = body.insertRow().insertCell();
+      const cell = byId('calls').insertRow().insertCell();
       cell.colSpan = 8;
       cell.textContent = options.length ? 'No hay opciones para estos filtros.' : 'Sin opciones disponibles.';
       return;
     }
-    for (const option of rows) {
-      const row = body.insertRow();
-      const iv = option.impliedVolatility;
-      const values = [
-        option.symbol, option.optionType, date(option.expiration), price(option.strike),
-        price(option.bid), price(option.ask), price(option.last),
-        hasSpot && Number.isFinite(iv) ? percentFormat.format(iv) : '—'
-      ];
-      for (const value of values) row.insertCell().textContent = value;
+    for (const [kind, id, label] of [['CALL', 'calls', 'Calls'], ['PUT', 'puts', 'Puts']]) {
+      const group = rows.filter((option) => option.optionType === kind);
+      if (!group.length) continue;
+      const body = byId(id);
+      const heading = body.insertRow();
+      heading.className = 'option-group';
+      const title = document.createElement('th');
+      title.scope = 'rowgroup';
+      title.colSpan = 8;
+      title.textContent = label;
+      heading.append(title);
+      for (const option of group) {
+        const row = body.insertRow();
+        const iv = option.impliedVolatility;
+        const values = [
+          option.symbol, option.optionType, date(option.expiration), price(option.strike),
+          price(option.bid), price(option.ask), price(option.last),
+          hasSpot && Number.isFinite(iv) ? percentFormat.format(iv) : '—'
+        ];
+        for (const value of values) row.insertCell().textContent = value;
+      }
     }
+  }
+
+  function ema(values, period) {
+    const result = Array(values.length).fill(null);
+    if (values.length < period) return result;
+    let average = values.slice(0, period).reduce((sum, value) => sum + value, 0) / period;
+    result[period - 1] = average;
+    for (let index = period; index < values.length; index++) {
+      average += (values[index] - average) * 2 / (period + 1);
+      result[index] = average;
+    }
+    return result;
+  }
+
+  function dailyMacd(history) {
+    const byDate = new Map();
+    for (const item of history) {
+      const day = String(item.fechaHora || item.fecha || '').slice(0, 10);
+      const close = numeric(item.precioCierre, item.ultimoPrecio, item.cierre);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(close > 0)) continue;
+      const timestamp = String(item.fechaHora || item.fecha || '');
+      if (!byDate.has(day) || timestamp > byDate.get(day).timestamp) {
+        byDate.set(day, { close, timestamp });
+      }
+    }
+    const sessions = [...byDate].sort(([a], [b]) => a.localeCompare(b));
+    const closes = sessions.map(([, session]) => session.close);
+    const fast = ema(closes, 12);
+    const slow = ema(closes, 26);
+    const macd = slow.slice(25).map((average, index) => fast[index + 25] - average);
+    const signal = ema(macd, 9);
+    return macd.flatMap((value, index) => signal[index] === null ? [] : [{
+      day: sessions[index + 25][0], value, signal: signal[index], histogram: value - signal[index]
+    }]).slice(-90);
+  }
+
+  function drawMacd() {
+    const canvas = byId('macd-chart');
+    const width = canvas.clientWidth;
+    const height = canvas.clientHeight;
+    const scale = window.devicePixelRatio || 1;
+    canvas.width = width * scale;
+    canvas.height = height * scale;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || !macdPoints.length || width < 100) return;
+    ctx.scale(scale, scale);
+    const left = 48;
+    const right = width - 14;
+    const top = 12;
+    const bottom = height - 32;
+    const extent = Math.max(.01, ...macdPoints.flatMap((point) =>
+      [Math.abs(point.value), Math.abs(point.signal), Math.abs(point.histogram)]
+    )) * 1.1;
+    const x = (index) => left + (right - left) * index / Math.max(1, macdPoints.length - 1);
+    const y = (value) => top + (bottom - top) * (1 - value / extent) / 2;
+    ctx.font = '12px system-ui';
+    ctx.fillStyle = '#adc0c9';
+    for (const value of [extent, extent / 2, 0, -extent / 2, -extent]) {
+      ctx.strokeStyle = value === 0 ? '#82939c' : '#30414a';
+      ctx.beginPath();
+      ctx.moveTo(left, y(value));
+      ctx.lineTo(right, y(value));
+      ctx.stroke();
+      ctx.fillText(numberFormat.format(value), 0, y(value) + 4);
+    }
+    const bar = Math.max(1, (right - left) / macdPoints.length * .7);
+    macdPoints.forEach((point, index) => {
+      ctx.fillStyle = point.histogram >= 0 ? '#3a8d7b' : '#a55758';
+      ctx.fillRect(x(index) - bar / 2, Math.min(y(0), y(point.histogram)), bar, Math.abs(y(point.histogram) - y(0)));
+    });
+    for (const [key, color] of [['value', '#a4dccc'], ['signal', '#ffd083']]) {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      macdPoints.forEach((point, index) => {
+        if (index === 0) ctx.moveTo(x(index), y(point[key]));
+        else ctx.lineTo(x(index), y(point[key]));
+      });
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#adc0c9';
+    ctx.fillText(date(macdPoints[0].day), left, height - 8);
+    ctx.textAlign = 'right';
+    ctx.fillText(date(macdPoints.at(-1).day), right, height - 8);
+  }
+
+  async function loadMacd() {
+    const status = byId('macd-status');
+    try {
+      const { data } = await request('/api/historical/GGAL?market=NASDAQ&days=60');
+      macdPoints = dailyMacd(Array.isArray(data) ? data : data.cotizaciones || []);
+      const last = macdPoints.at(-1);
+      status.textContent = last
+        ? `${date(last.day)} · MACD ${numberFormat.format(last.value)} · Señal ${numberFormat.format(last.signal)} · Histograma ${numberFormat.format(last.histogram)}`
+        : 'Historial insuficiente para calcular el MACD.';
+    } catch (error) {
+      macdPoints = [];
+      status.textContent = error.message;
+    }
+    drawMacd();
   }
 
   async function load(force = false) {
@@ -215,6 +368,8 @@
   byId('type').addEventListener('change', renderOptions);
   byId('expiration').addEventListener('change', renderOptions);
   byId('refresh').addEventListener('click', () => load(true));
+  new ResizeObserver(drawMacd).observe(byId('macd-chart'));
+  loadMacd();
   load();
 </script>
 </body>
