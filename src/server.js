@@ -382,6 +382,7 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
     key: 'options-panel:Opciones:Todas:Argentina',
     kind: 'options-panel',
     force: forceMarketData,
+    seedOutsideMarket: true,
     loader: () => getOptionsPanel({ instrumento: 'Opciones', panel: 'Todas', pais: 'Argentina' })
   });
   let quote = null;
@@ -391,6 +392,7 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
       key: `quote:BCBA:${strategy.underlying}`,
       kind: 'quote',
       force: forceMarketData,
+      seedOutsideMarket: true,
       loader: () => getQuote({ market: 'BCBA', symbol: strategy.underlying })
     });
     quote = cachedQuote.data;
