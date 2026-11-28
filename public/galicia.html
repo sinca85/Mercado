@@ -26,8 +26,9 @@
   .filters { margin: 16px 0; }
   label { display: flex; align-items: center; gap: 8px; }
   .table { overflow-x: auto; }
-  .price-chart { width: 100%; height: clamp(390px, 65vh, 720px); margin-top: 16px; }
-  .price-chart .tradingview-widget-container__widget { width: 100%; height: calc(100% - 32px); }
+  .price-chart { width: 100%; height: clamp(532px, 65vh, 752px); margin-top: 16px; }
+  .price-chart .tradingview-widget-container__widget { width: 100%; height: calc(100% - 32px); min-height: 500px; }
+  .price-chart iframe { display: block; width: 100% !important; height: 100% !important; min-height: 500px; border: 0; }
   .tradingview-widget-copyright { padding-top: 6px; font-size: .875rem; }
   .option-group th { text-align: left; background: #20333b; color: #eaf1f4; }
   canvas { display: block; width: 100%; height: 250px; }
@@ -58,7 +59,8 @@
   <p class="muted" id="local-status" role="status"></p>
   <section aria-labelledby="price-chart-title">
     <h2 id="price-chart-title">Precio diario del ADR</h2>
-    <div class="tradingview-widget-container price-chart">
+    <div class="price-chart">
+    <div class="tradingview-widget-container" style="width: 100%; height: 100%">
       <div class="tradingview-widget-container__widget"></div>
       <div class="tradingview-widget-copyright">
         <a href="https://www.tradingview.com/chart/?symbol=NASDAQ%3AGGAL" target="_blank" rel="noopener">Ver GGAL en TradingView</a>
@@ -78,6 +80,7 @@
         "support_host": "https://www.tradingview.com"
       }
       </script>
+    </div>
     </div>
   </section>
   <section aria-labelledby="macd-title">
