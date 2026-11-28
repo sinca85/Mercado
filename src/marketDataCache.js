@@ -119,13 +119,13 @@ export function isMarketOpen(now = new Date()) {
   return marketClock(now).isOpen;
 }
 
-export async function getCachedMarketData({ key, kind, loader, force = false, allowStaleOutsideMarket = true }) {
+export async function getCachedMarketData({ key, kind, loader, force = false, allowStaleOutsideMarket = true, seedOutsideMarket = false }) {
   const { ttlMs } = cacheConfig();
   const clock = marketClock();
   const cached = await readCache(key);
   const stale = !cached || ageMs(cached) > ttlMs;
 
-  if (!clock.isOpen && allowStaleOutsideMarket) {
+  if (!clock.isOpen && allowStaleOutsideMarket && (cached || !seedOutsideMarket)) {
     if (cached) {
       return {
         data: cached.data,

@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Galicia · Mercado</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #0d141a; color: #eaf1f4; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1180px; margin: auto; padding: clamp(20px, 5vw, 60px); }
+  nav, header, .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 16px; }
+  nav { padding-bottom: 20px; border-bottom: 1px solid #30414a; }
+  a { color: #a4dccc; }
+  header { justify-content: space-between; margin: 26px 0; }
+  h1 { margin: 4px 0; font-size: clamp(2rem, 6vw, 3.5rem); letter-spacing: -.05em; }
+  h2 { margin: 0; }
+  .muted, dt, th { color: #adc0c9; }
+  button, select { font: inherit; border: 1px solid #57717b; border-radius: 8px; padding: 9px 12px; background: #18262e; color: inherit; }
+  button { background: #a4dccc; border-color: #a4dccc; color: #102019; font-weight: 650; cursor: pointer; }
+  button:disabled { opacity: .65; cursor: wait; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 12px; margin: 0; }
+  .metrics div, section { border: 1px solid #30414a; background: #141f26; border-radius: 12px; padding: 16px; }
+  dd { margin: 7px 0 0; font-size: 1.45rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+  section { margin-top: 26px; }
+  .filters { margin: 16px 0; }
+  label { display: flex; align-items: center; gap: 8px; }
+  .table { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th, td { border-bottom: 1px solid #30414a; padding: 12px 10px; text-align: right; }
+  th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+  [data-direction="up"] { color: #a4dccc; }
+  [data-direction="down"] { color: #ffaea8; }
+</style>
+</head>
+<body>
+<main>
+  <nav aria-label="Mercado"><strong>Mercado</strong><a href="/cotizaciones">Cotizaciones</a><a href="/estrategias">Estrategias</a></nav>
+  <header>
+    <div><span class="muted">GGAL · ADR Nasdaq · USD</span><h1>Grupo Financiero Galicia</h1></div>
+    <button type="button" id="refresh">Actualizar</button>
+  </header>
+  <dl class="metrics">
+    <div><dt>Último precio (USD)</dt><dd id="last">—</dd></div>
+    <div><dt>Variación diaria</dt><dd id="change">—</dd></div>
+    <div><dt>Apertura (USD)</dt><dd id="open">—</dd></div>
+    <div><dt>Gap de apertura</dt><dd id="gap">—</dd></div>
+  </dl>
+  <p class="muted" id="quote-status" role="status">Consultando cotización…</p>
+  <p class="muted" id="local-status" role="status"></p>
+  <section aria-labelledby="options-title">
+    <h2 id="options-title">Opciones de Galicia</h2>
+    <div class="filters">
+      <label>Tipo <select id="type"><option value="">Todos</option><option value="CALL">Calls</option><option value="PUT">Puts</option></select></label>
+      <label>Vencimiento <select id="expiration"><option value="">Todos</option></select></label>
+    </div>
+    <p class="muted" id="chain-status" role="status">Consultando opciones…</p>
+    <div class="table" tabindex="0" aria-label="Cadena de opciones">
+      <table>
+        <thead><tr><th>Especie</th><th>Tipo</th><th>Vencimiento</th><th>Strike</th><th>Compra</th><th>Venta</th><th>Último</th><th>VI estimada</th></tr></thead>
+        <tbody id="options"></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  const numberFormat = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
+  const percentFormat = new Intl.NumberFormat('es-AR', { style: 'percent', maximumFractionDigits: 2 });
+  const dateFormat = new Intl.DateTimeFormat('es-AR', {
+    dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Argentina/Cordoba'
+  });
+  let options = [];
+  let hasSpot = false;
+
+  function numeric(...values) {
+    for (const value of values) {
+      if (value == null || value === '') continue;
+      const parsed = Number(value);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return null;
+  }
+
+  function price(value) {
+    return Number.isFinite(value) && value > 0 ? numberFormat.format(value) : '—';
+  }
+
+  function percent(id, value) {
+    const field = byId(id);
+    field.textContent = Number.isFinite(value) ? percentFormat.format(value) : '—';
+    field.dataset.direction = value > 0 ? 'up' : value < 0 ? 'down' : '';
+  }
+
+  function date(value) {
+    return /^\d{4}-\d{2}-\d{2}$/.test(value ?? '') ? value.split('-').reverse().join('/') : '—';
+  }
+
+  function snapshot(cache, local = true) {
+    const time = new Date(cache?.fetchedAt ?? NaN);
+    const label = Number.isFinite(time.getTime()) ? dateFormat.format(time) : 'hora sin informar';
+    return `IOL · Datos consultados el ${label}${local && cache?.marketOpen === false ? ' · Mercado cerrado' : ''}`;
+  }
+
+  function quoteTime(value) {
+    if (!value) return '';
+    const unzoned = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?$/.exec(value);
+    if (unzoned) return ` · Último operado ${date(unzoned[1])} ${unzoned[2]} (hora IOL)`;
+    const time = new Date(value);
+    return Number.isFinite(time.getTime()) ? ` · Último operado ${dateFormat.format(time)}` : '';
+  }
+
+  async function request(path) {
+    const response = await fetch(path);
+    if (response.status === 401) {
+      location.assign('/login?next=%2Fgalicia');
+      throw new Error('Iniciá sesión para consultar los datos.');
+    }
+    const result = await response.json();
+    if (!response.ok || !result.ok) {
+      const closed = response.status === 503 && result.error?.includes('mercado esta cerrado');
+      throw new Error(closed ? 'Mercado cerrado · Sin datos guardados.' : 'IOL no devolvió datos disponibles para esta consulta.');
+    }
+    return result;
+  }
+
+  function renderOptions() {
+    const type = byId('type').value;
+    const expiration = byId('expiration').value;
+    const rows = options.filter((option) =>
+      (!type || option.optionType === type) && (!expiration || option.expiration === expiration)
+    );
+    const body = byId('options');
+    body.replaceChildren();
+    if (!rows.length) {
+      const cell = body.insertRow().insertCell();
+      cell.colSpan = 8;
+      cell.textContent = options.length ? 'No hay opciones para estos filtros.' : 'Sin opciones disponibles.';
+      return;
+    }
+    for (const option of rows) {
+      const row = body.insertRow();
+      const iv = option.impliedVolatility;
+      const values = [
+        option.symbol, option.optionType, date(option.expiration), price(option.strike),
+        price(option.bid), price(option.ask), price(option.last),
+        hasSpot && Number.isFinite(iv) ? percentFormat.format(iv) : '—'
+      ];
+      for (const value of values) row.insertCell().textContent = value;
+    }
+  }
+
+  async function load(force = false) {
+    const refresh = byId('refresh');
+    refresh.disabled = true;
+    byId('quote-status').textContent = 'Consultando cotización…';
+    byId('chain-status').textContent = 'Consultando opciones…';
+    byId('local-status').textContent = 'Consultando GGAL en BYMA…';
+    const refreshQuery = force ? '&force=1' : '';
+    const adr = request(`/api/quote?market=NASDAQ&symbol=GGAL&snapshot=1${refreshQuery}`)
+      .then(({ data, cache }) => {
+        const open = numeric(data.apertura);
+        const close = numeric(data.ultimoCierre, data.cierreAnterior);
+        const change = numeric(data.variacionPorcentual, data.variacion);
+        byId('last').textContent = price(numeric(data.ultimoPrecio, data.ultimo));
+        byId('open').textContent = price(open);
+        percent('change', change === null ? null : change / 100);
+        percent('gap', open > 0 && close > 0 ? open / close - 1 : null);
+        byId('quote-status').textContent = snapshot(cache, false) + quoteTime(data.fechaHora);
+      })
+      .catch((error) => {
+        byId('last').textContent = '—';
+        byId('open').textContent = '—';
+        percent('change', null);
+        percent('gap', null);
+        byId('quote-status').textContent = `ADR Nasdaq · ${error.message}`;
+      });
+    let spot = null;
+    try {
+      const { data, cache } = await request(`/api/quote?symbol=GGAL&snapshot=1${refreshQuery}`);
+      spot = numeric(data.ultimoPrecio, data.ultimo);
+      byId('local-status').textContent = `GGAL BYMA · ARS ${price(spot)} · ${snapshot(cache)}`;
+    } catch (error) {
+      byId('local-status').textContent = `GGAL BYMA · ${error.message}`;
+    }
+
+    hasSpot = spot > 0;
+    const select = byId('expiration');
+    const previous = select.value;
+    select.replaceChildren(new Option('Todos', ''));
+    try {
+      const query = new URLSearchParams({ underlying: 'GGAL', snapshot: '1' })
+      if (force) query.set('force', '1');
+      if (hasSpot) query.set('spot', spot);
+      const { data, cache } = await request(`/api/option-chains?${query}`);
+      options = [...data.options].sort((a, b) =>
+        (a.expiration || '').localeCompare(b.expiration || '') || a.strike - b.strike ||
+        a.optionType.localeCompare(b.optionType)
+      );
+      const expirations = [...new Set(options.map((option) => option.expiration).filter(Boolean))];
+      for (const expiration of expirations) select.add(new Option(date(expiration), expiration));
+      if (expirations.includes(previous)) select.value = previous;
+      byId('chain-status').textContent = snapshot(cache) +
+        (hasSpot ? ' · VI calculada con el último precio o la punta disponible' : ' · VI no disponible sin cotización de GGAL');
+    } catch (error) {
+      options = [];
+      byId('chain-status').textContent = error.message;
+    } finally {
+      renderOptions();
+      await adr;
+      refresh.disabled = false;
+    }
+  }
+
+  byId('type').addEventListener('change', renderOptions);
+  byId('expiration').addEventListener('change', renderOptions);
+  byId('refresh').addEventListener('click', () => load(true));
+  load();
+</script>
+</body>
+</html>

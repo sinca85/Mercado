@@ -160,6 +160,7 @@ app.get('/api/quote', async (req, res) => {
       key: `quote:${market}:${symbol.toUpperCase()}`,
       kind: 'quote',
       force,
+      seedOutsideMarket: req.query.snapshot === '1',
       loader: () => getQuote({ market, symbol })
     });
 
@@ -264,6 +265,7 @@ app.get('/api/option-chains', async (req, res) => {
       key: `options-panel:${instrumento}:${panel}:${pais}`,
       kind: 'options-panel',
       force,
+      seedOutsideMarket: req.query.snapshot === '1',
       loader: () => getOptionsPanel({ instrumento, panel, pais })
     });
     const chain = buildOptionChainResponse(data, { underlying, monthCode, spot });
@@ -561,6 +563,10 @@ app.put('/api/strategies/:id', async (req, res) => {
   } catch (error) {
     sendError(res, error);
   }
+});
+
+app.get('/galicia', (_req, res) => {
+  res.sendFile(path.join(publicDir, 'galicia.html'));
 });
 
 app.get('/cotizaciones', (_req, res) => {
