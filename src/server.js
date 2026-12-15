@@ -437,7 +437,9 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
     strategy,
     chain: buildOptionChainResponse({ titulos: options }, {
       underlying: strategy.underlying,
-      monthCode: strategy.monthCode,
+      // The client applies the normalized month filter. Passing the raw
+      // stored value here would filter the chain a second time.
+      monthCode: undefined,
       spot: calculation.spot
     }),
     quote,
