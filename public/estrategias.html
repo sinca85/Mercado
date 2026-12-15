@@ -2093,8 +2093,9 @@
           const range = event.detail?.dateRange;
           if (!range?.from || !range?.to) return loadStrategy(initialId, { force: true });
           try {
-            const historical = await historicalDataForSimulation({ underlying: payloadRef.current?.strategy?.underlying || 'GGAL', days: 1, dateRange: range });
-            const spot = historical.simulationSourceBars[0]?.close;
+            const from = dayjs(range.from).subtract(240, 'day').format('YYYY-MM-DD');
+            const response = await requestJson(`/api/historical/${encodeURIComponent(payloadRef.current?.strategy?.underlying || 'GGAL')}?days=260&fechaDesde=${from}&fechaHasta=${range.to}`);
+            const spot = historicalDailyBars(response).find((bar) => bar.time === range.from)?.close;
             if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
             setPayload((current) => ({ ...current, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
             message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
