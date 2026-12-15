@@ -2510,7 +2510,11 @@
       const rawChainOptions = (payload.chain.options || []).map((option) => ({ ...option, ...(payload.historicalOptionOverrides?.[option.symbol] || {}) }));
       const monthAliases = { ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR', ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN', JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE', OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI', D: 'DI' };
       const selectedMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
-      const monthChainOptions = rawChainOptions.filter((option) => !selectedMonthCode || option.monthCode === selectedMonthCode);
+      const optionMonthCode = (option) => {
+        const suffix = String(option.symbol || '').match(/([A-Z]{1,2})$/)?.[1] || option.monthCode || '';
+        return monthAliases[String(suffix).toUpperCase()] || String(suffix).toUpperCase();
+      };
+      const monthChainOptions = rawChainOptions.filter((option) => !selectedMonthCode || optionMonthCode(option) === selectedMonthCode);
       const fixedLegs = makeFixedLegs(strategy.legs);
       const fixedHistory = makeFixedHistory(strategy.history);
       const simulationSpot = simulation.spot || null;
