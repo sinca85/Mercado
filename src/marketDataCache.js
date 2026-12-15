@@ -125,7 +125,7 @@ export async function getCachedMarketData({ key, kind, loader, force = false, al
   const cached = await readCache(key);
   const stale = !cached || ageMs(cached) > ttlMs;
 
-  if (!clock.isOpen && allowStaleOutsideMarket && (cached || !seedOutsideMarket)) {
+  if (!force && !clock.isOpen && allowStaleOutsideMarket && (cached || !seedOutsideMarket)) {
     if (cached) {
       return {
         data: cached.data,

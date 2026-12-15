@@ -258,13 +258,35 @@ app.get('/api/historical-options', async (req, res) => {
     const fechaDesde = String(req.query.fechaDesde || '');
     const fechaHasta = String(req.query.fechaHasta || fechaDesde);
     if (!symbols.length || !fechaDesde) return res.status(400).json({ ok: false, error: 'Faltan symbols o fechaDesde.' });
-    const entries = await Promise.all(symbols.map(async (symbol) => {
+    const end = new Date(fechaHasta);
+    if (!Number.isFinite(end.getTime()) || fechaDesde > fechaHasta) return res.status(400).json({ ok: false, error: 'Rango inválido' });
+    end.setUTCDate(end.getUTCDate() + 1);
+    await getAccessToken();
+    const entries = [];
+    let failures = 0;
+    async function fetchSeries(symbol) {
       try {
-        const data = await getHistoricalQuotes({ market: 'BCBA', symbol, fechaDesde, fechaHasta, ajustada: 'sinAjustar' });
-        const latest = Array.isArray(data) ? data[data.length - 1] : null;
-        return [symbol, latest ? { last: numberValue(latest.ultimoPrecio, latest.ultimo, latest.precio), fechaHora: latest.fechaHora } : null];
-      } catch { return [symbol, null]; }
-    }));
+        const rows = await getHistoricalQuotes({ symbol, fechaDesde, fechaHasta: end.toISOString().slice(0, 10) });
+        const series = {};
+        for (const row of rows || []) {
+          const date = row.fechaHora?.slice(0, 10);
+          if (!date || date < fechaDesde || date > fechaHasta) continue;
+          const book = row.puntas?.[0] || row.puntas;
+          const last = numberValue(row.ultimoPrecio);
+          const ask = numberValue(book?.precioVenta);
+          const bid = numberValue(book?.precioCompra);
+          series[date] = { last, ask, bid, mark: [last, ask, bid].find(n => n > 0) ?? null };
+        }
+        entries.push([symbol, series]);
+      } catch (error) {
+        if (error.status !== 404) failures++;
+        entries.push([symbol, {}]);
+      }
+    }
+    for (let i = 0; i < symbols.length; i += 6) {
+      await Promise.all(symbols.slice(i, i + 6).map(fetchSeries));
+    }
+    if (failures) return res.status(502).json({ ok: false, error: 'IOL no respondió para ' + failures + ' contratos. Reintentá la actualización.' });
     res.json({ ok: true, requested: { symbols, fechaDesde, fechaHasta }, receivedAt: new Date().toISOString(), data: Object.fromEntries(entries) });
   } catch (error) { sendError(res, error); }
 });
@@ -422,24 +444,6 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
   const spot = numberValue(quote?.ultimoPrecio, quote?.ultimo, quote?.precio, strategy.spot);
   const normalizedPanelOptions = normalizeOptionsPanel(panel);
   const matchingUnderlyingOptions = normalizedPanelOptions.filter((option) => option.underlying === strategy.underlying);
-  const monthAliases = {
-    ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR',
-    ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN',
-    JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE',
-    OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI',
-    D: 'DI'
-  };
-  const targetMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
-  const optionsForMonth = matchingUnderlyingOptions.filter((option) => {
-    const underlyingOk = option.underlying === strategy.underlying;
-    const monthOk = !targetMonthCode || option.monthCode === targetMonthCode;
-    return underlyingOk && monthOk;
-  });
-  // Some IOL responses use abbreviated month suffixes (for example D for
-  // December). Keep the selected month when possible, but never leave the
-  // base selectors empty if IOL returned contracts for the underlying.
-  // Return the complete underlying chain. The browser applies the selected
-  // expiry filter using the same aliases it displays in the month selector.
   const options = matchingUnderlyingOptions;
   const calculation = calculateStrategy({
     strategy,

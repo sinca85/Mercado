@@ -790,6 +790,7 @@
   <script src="https://cdn.jsdelivr.net/npm/antd@5.21.6/dist/antd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@ant-design/icons@5.4.0/dist/index.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.25.7/babel.min.js"></script>
+  <script src="/expiry.js"></script>
   <script type="text/babel">
     const { useEffect, useMemo, useRef, useState } = React;
     const { Button, ConfigProvider, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Tooltip, message, theme } = antd;
@@ -2023,7 +2024,7 @@
       );
     }
 
-    function StrategyPage({ initialId, onStrategyNameChange, onSimulationEnabledChange }) {
+    function StrategyPage({ initialId, onStrategyNameChange, onSimulationEnabledChange, rangeFrom, rangeTo, refreshCount }) {
       const [id, setId] = useState(initialId);
       const [loading, setLoading] = useState(Boolean(initialId));
       const [saving, setSaving] = useState(false);
@@ -2073,26 +2074,37 @@
         loadStrategy(initialId);
       }, [initialId]);
 
+      const [marketHistory, setMarketHistory] = useState(null);
+      const historyKey = JSON.stringify([id, payload?.strategy?.underlying, payload?.strategy?.monthCode, rangeFrom, rangeTo]);
+      const historical = marketHistory?.key === historyKey ? marketHistory : null;
       useEffect(() => {
-        const refresh = async (event) => {
-          const range = event.detail?.dateRange;
-          if (!range?.from || !range?.to) return loadStrategy(initialId, { force: true });
-          try {
-            const from = dayjs(range.from).subtract(240, 'day').format('YYYY-MM-DD');
-            const response = await requestJson(`/api/historical/${encodeURIComponent(payloadRef.current?.strategy?.underlying || 'GGAL')}?days=260&fechaDesde=${from}&fechaHasta=${range.to}`);
-            const spot = historicalDailyBars(response).filter((bar) => bar.time <= range.from).pop()?.close;
-            if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
-            const refreshed = await loadStrategy(initialId, { force: true });
-            const symbols = (refreshed?.chain?.options || []).map((option) => option.symbol).filter(Boolean);
-            const optionOverrides = await requestJson(`/api/historical-options?symbols=${encodeURIComponent(symbols.join(','))}&fechaDesde=${range.from}&fechaHasta=${range.from}`);
-            const options = (refreshed?.chain?.options || []).map((option) => ({ ...option, ...(optionOverrides?.[option.symbol] || {}) }));
-            setPayload((current) => ({ ...refreshed, historicalSpotOverride: spot, historicalOptionOverrides: optionOverrides, chain: { ...refreshed.chain, options }, strategy: { ...refreshed.strategy, spot }, calculation: { ...refreshed.calculation, spot } }));
-            message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
-          } catch (error) { message.error(error.message); }
-        };
-        window.addEventListener('sabro:refreshIOL', refresh);
-        return () => window.removeEventListener('sabro:refreshIOL', refresh);
-      }, [initialId]);
+        let cancelled = false;
+        setMarketHistory(null);
+        if (!simulationPlanRef.current) setSimulation(previous => previous.spot ? { active: false, step: 0, spot: null } : previous);
+        if (!payload?.strategy?.simulationEnabled || !rangeFrom || !rangeTo) return;
+        if (rangeFrom > rangeTo) return void message.error('Revisá las fechas.');
+        async function refresh() {
+          const { underlying, monthCode } = payload.strategy;
+          const end = dayjs(rangeTo).add(1, 'day').format('YYYY-MM-DD');
+          const from = dayjs(rangeFrom).subtract(240, 'day').format('YYYY-MM-DD');
+          const response = await requestJson('/api/historical/' + encodeURIComponent(underlying) + '?fechaDesde=' + from + '&fechaHasta=' + end);
+          const bars = historicalDailyBars(response).filter(b => b.time <= rangeTo);
+          const first = bars.filter(b => b.time <= rangeFrom).pop();
+          if (!first) throw new Error('Sin cierre para el inicio del período.');
+          if (cancelled) return;
+          const fresh = await requestJson('/api/strategies/' + id + '?force=1');
+          if (cancelled) return;
+          const options = expiryOptions(fresh.chain.options, monthCode).filter(o => o.underlying === underlying);
+          if (!options.length) throw new Error('IOL no devolvió contratos para ese vencimiento.');
+          const symbols = options.map(o => o.symbol);
+          const series = await requestJson('/api/historical-options?' + new URLSearchParams({ symbols: symbols.join(','), fechaDesde: first.time, fechaHasta: rangeTo }));
+          if (cancelled) return;
+          setMarketHistory({ key: historyKey, bars, first, options, series });
+          message.success('IOL · ' + first.time + ' · ' + symbols.length + ' contratos');
+        }
+        refresh().catch(error => { if (!cancelled) message.error(error.message); });
+        return () => { cancelled = true; };
+      }, [historyKey, payload?.strategy?.simulationEnabled, refreshCount]);
 
       useEffect(() => () => {
         if (recalcTimerRef.current) clearTimeout(recalcTimerRef.current);
@@ -2107,7 +2119,9 @@
         function calculateSimulationHistoryResult(spot, simulatedNow) {
           const currentPayload = payloadRef.current;
           const currentStrategy = currentPayload?.strategy || {};
-          const currentOptions = simulateOptionChain(currentPayload?.chain?.options || [], spot, currentStrategy, simulatedNow);
+          const currentOptions = historical
+            ? datedOptions(historical.options, historical.series, dayjs(simulatedNow).format('YYYY-MM-DD'))
+            : simulateOptionChain(currentPayload?.chain?.options || [], spot, currentStrategy, simulatedNow);
           const snapshot = calculateLocalStrategySnapshot({
             strategy: {
               ...currentStrategy,
@@ -2202,11 +2216,9 @@
           }
         }
 
-        async function historicalDataForSimulation({ underlying, days, dateRange }) {
+        async function historicalDataForSimulation({ underlying, days }) {
           const historyCount = 120;
-          const range = dateRange?.from && dateRange?.to
-            ? { fechaDesde: isoDateFromTime(dayjs(dateRange.from).subtract(240, 'day').valueOf()), fechaHasta: dateRange.to }
-            : randomHistoricalRequestRange(days, historyCount);
+          const range = randomHistoricalRequestRange(days, historyCount);
           const params = new URLSearchParams({
             days: String(Math.max(days + historyCount, 180)),
             fechaDesde: range.fechaDesde,
@@ -2214,19 +2226,7 @@
           });
           const response = await requestJson(`/api/historical/${encodeURIComponent(underlying || 'GGAL')}?${params.toString()}`);
           const windowData = historicalSimulationWindow(response, days, historyCount);
-          if (dateRange?.from && dateRange?.to) {
-            const requestedBars = historicalDailyBars(response).filter((bar) => bar.time >= dateRange.from && bar.time <= dateRange.to);
-            const priorBars = historicalDailyBars(response).filter((bar) => bar.time < dateRange.from).slice(-historyCount);
-            const simulationSourceBars = requestedBars;
-            const historyBars = priorBars;
-            const changes = simulationSourceBars.map((bar, index) => {
-              if (index === 0) return null;
-              const previous = simulationSourceBars[index - 1];
-              return previous?.close > 0 && bar.close > 0 ? (bar.close / previous.close) - 1 : null;
-            }).filter((value) => Number.isFinite(value));
-            return { changes, historyBars, simulationSourceBars, range: { fechaDesde: dateRange.from, fechaHasta: dateRange.to }, requestRange: range };
-          }
-          return { ...windowData, range: windowData.range || range, requestRange: range };
+          return windowData;
         }
 
         async function startSimulation(event) {
@@ -2235,7 +2235,7 @@
           let totalSteps = Math.max(1, Math.min(260, Number(event.detail?.days || 30)));
           const mode = event.detail?.mode === 'historical' || event.detail?.mode === 'historical-range' ? event.detail.mode : 'random';
           let startSpot = Number(currentPayload?.calculation?.spot || currentPayload?.strategy?.targetSpot || 0);
-          if (!(startSpot > 0)) {
+          if (mode !== 'historical-range' && !(startSpot > 0)) {
             message.error('No hay spot base para iniciar la simulacion.');
             return;
           }
@@ -2246,17 +2246,22 @@
           let historicalBars = [];
           let historicalSimulationBars = [];
           let historicalRange = null;
-          if (mode === 'historical' || mode === 'historical-range') {
+          if (mode === 'historical-range') {
+            if (!historical) return message.error('Esperá a que se cargue el histórico de IOL.');
+            startSpot = historical.first.close;
+            historicalBars = historical.bars.filter(b => b.time <= historical.first.time).slice(-120);
+            historicalSimulationBars = historical.bars.filter(b => b.time > historical.first.time);
+            totalSteps = historicalSimulationBars.length;
+            if (!totalSteps) return message.error('Elegí al menos dos ruedas.');
+            historicalChanges = historicalSimulationBars.map((bar, i) => bar.close / (i ? historicalSimulationBars[i-1].close : startSpot) - 1);
+            historicalRange = { fechaDesde: historical.first.time, fechaHasta: rangeTo };
+          } else if (mode === 'historical') {
             try {
               const historicalData = await historicalDataForSimulation({ underlying: currentPayload?.strategy?.underlying || 'GGAL', days: totalSteps, dateRange: event.detail?.dateRange });
               historicalChanges = historicalData.changes;
               historicalBars = historicalData.historyBars;
               historicalSimulationBars = historicalData.simulationSourceBars;
               historicalRange = historicalData.range;
-              if (mode === 'historical-range' && historicalSimulationBars[0]?.close > 0) {
-                startSpot = historicalSimulationBars[0].close;
-                totalSteps = Math.max(1, Math.min(260, historicalChanges.length));
-              }
               if (historicalChanges.length < totalSteps) {
                 message.warning('No hubo suficientes datos historicos. Uso modo aleatorio.');
               }
@@ -2268,6 +2273,12 @@
           const simulatedDates = [];
           let last = startSpot;
           for (let step = 0; step <= totalSteps; step += 1) {
+            if (mode === 'historical-range') {
+              const bar = step ? historicalSimulationBars[step - 1] : historical.first;
+              simulatedDates.push(dayjs(bar.time).hour(12).valueOf());
+              prices.push(bar.close);
+              continue;
+            }
             simulatedDates.push(addBusinessDays(simulationStartTime, step));
             if (step === 0) {
               prices.push(Number(startSpot.toFixed(2)));
@@ -2289,7 +2300,7 @@
             }
             prices.push(Number(last.toFixed(2)));
           }
-          const simulationBars = historicalChanges.length >= totalSteps
+          const simulationBars = mode === 'historical-range' ? historicalSimulationBars : historicalChanges.length >= totalSteps
             ? scaledSimulationBarsFromHistorical(historicalSimulationBars, historicalBars, startSpot)
             : prices.slice(1).map((close, index) => makeSimulatedBar({
                 time: simulatedDates[index + 1],
@@ -2301,7 +2312,7 @@
             strategyId: currentId,
             strategyName: currentPayload?.strategy?.name || '',
             underlying: currentPayload?.strategy?.underlying || 'GGAL',
-            mode: historicalChanges.length >= totalSteps ? mode : 'random',
+            mode: historicalChanges.length >= totalSteps ? 'historical' : 'random',
             historicalRange,
             step: 0,
             totalSteps,
@@ -2319,7 +2330,7 @@
             initialSpot: startSpot,
             simulatedDates,
             manual: true,
-            mode: historicalChanges.length >= totalSteps ? mode : 'random',
+            mode: chartState.mode,
             paused: false,
             chartState,
             savedHistory: false
@@ -2400,7 +2411,7 @@
           window.removeEventListener('sabro:advanceSimulation', advanceSimulationTick);
           window.removeEventListener('keydown', handleManualStep);
         };
-      }, [payload?.calculation?.spot, payload?.strategy?.targetSpot, payload?.strategy?.simulationEnabled]);
+      }, [payload?.calculation?.spot, payload?.strategy?.targetSpot, payload?.strategy?.simulationEnabled, historical]);
 
       useEffect(() => {
         onStrategyNameChange?.(payload?.strategy?.name || '');
@@ -2475,23 +2486,24 @@
       if (!id) return <Landing onCreate={createStrategy} />;
       if (loading || !payload) return <Spin tip="Cargando estrategia..." fullscreen />;
 
-      const strategy = payload.strategy;
-      const rawChainOptions = (payload.chain.options || []).map((option) => ({ ...option, ...(payload.historicalOptionOverrides?.[option.symbol] || {}) }));
-      const monthAliases = { ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR', ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN', JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE', OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI', D: 'DI' };
-      const selectedMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
-      const optionMonthCode = (option) => {
-        const suffix = String(option.symbol || '').match(/([A-Z]{1,2})$/)?.[1] || option.monthCode || '';
-        return monthAliases[String(suffix).toUpperCase()] || String(suffix).toUpperCase();
-      };
-      const monthChainOptions = rawChainOptions.filter((option) => !selectedMonthCode || optionMonthCode(option) === selectedMonthCode);
-      const fixedLegs = makeFixedLegs(strategy.legs);
+      const manual = Boolean(payload.strategy.simulationEnabled && rangeFrom && rangeTo);
+      const date = simulation.simulatedNow ? dayjs(simulation.simulatedNow).format('YYYY-MM-DD') : historical?.first.time;
+      const monthChainOptions = manual
+        ? datedOptions(historical?.options || [], historical?.series || {}, date)
+        : expiryOptions(payload.chain.options, payload.strategy.monthCode);
+      const fixedLegs = alignExpiry(makeFixedLegs(payload.strategy.legs), monthChainOptions);
+      if (manual && !historical) return <div role="status">Esperando histórico de IOL para {rangeFrom}. Si falla, revisá las fechas o activá Histórico para cambiar el vencimiento.</div>;
+      const strategy = { ...payload.strategy, legs: fixedLegs };
+      const outside = fixedLegs.filter(l => l.symbol && !monthChainOptions.some(o => o.symbol === l.symbol));
+      const unpriced = historical && [...fixedLegs, ...(strategy.history || [])].some(l =>
+        l.type !== 'ACC' && l.symbol && Number(l.quantity) && !monthChainOptions.some(o => o.symbol === l.symbol && o.mark > 0));
       const fixedHistory = makeFixedHistory(strategy.history);
       const simulationSpot = simulation.spot || null;
-      const simulatedNow = simulation.simulatedNow || Date.now();
+      const simulatedNow = simulation.simulatedNow || (historical ? dayjs(date).hour(12).valueOf() : Date.now());
       const isSimulationTradingMode = Boolean(strategy.simulationEnabled);
       const shouldSimulateChain = simulationSpot && Number(simulation.step || 0) > 0;
-      const baseChainOptions = monthChainOptions.length ? monthChainOptions : rawChainOptions;
-      const chainOptions = shouldSimulateChain
+      const baseChainOptions = monthChainOptions;
+      const chainOptions = !manual && shouldSimulateChain
         ? simulateOptionChain(baseChainOptions, simulationSpot, strategy, simulatedNow)
         : baseChainOptions;
       const calculationLegs = includeStrategyLoad
@@ -2509,7 +2521,7 @@
         : calculateLocalStrategySnapshot({
             strategy: { ...strategy, legs: calculationLegs, history: fixedHistory },
             options: chainOptions,
-            spot: payload.historicalSpotOverride || payload.calculation?.spot || strategy.targetSpot || 0,
+            spot: historical?.first.close || payload.calculation?.spot || strategy.targetSpot || 0,
             simulatedNow
           });
       if (strategy.legs.length !== fixedLegs.length || strategy.legs.some((leg, index) => leg.id !== fixedLegs[index].id || leg.type !== fixedLegs[index].type)) {
@@ -3094,7 +3106,7 @@
       function displayPremiumForLeg(leg) {
         const marketPremium = marketPremiumForLeg(leg);
         if (marketPremium !== null) return marketPremium;
-        return leg.premium;
+        return manual ? '' : leg.premium;
       }
 
       const strategyRowsWithTarget = legsWithResults.map((leg) => {
@@ -3465,7 +3477,7 @@
         if (!id) return;
         setInverseSearching(true);
         try {
-          const useSimulationData = Boolean(isSimulationTradingMode && simulationSpot);
+          const useSimulationData = Boolean(historical || (isSimulationTradingMode && simulationSpot));
           const freshPayload = useSimulationData
             ? payload
             : await requestJson(`/api/strategies/${id}?force=1`);
@@ -4017,6 +4029,9 @@
             <Tag color="blue">/{id}</Tag>
           </div>
 
+          {historical && <div className="muted">Precios IOL · {date} · Sin precio cuando falta cotización de esa rueda</div>}
+          {outside.length > 0 && <div role="alert">Posiciones fuera de la cadena seleccionada, sin cotización: {outside.map(l => l.symbol).join(', ')}</div>}
+          {unpriced && <div role="alert">Faltan primas para posiciones abiertas. Los resultados incluyen valuaciones en cero.</div>}
           <div className="metrics">
             <div className="metric">
               <div className="metric-label">Spot estimado</div>
@@ -4321,11 +4336,7 @@
         document.title = pageTitle;
       }, [pageTitle]);
 
-      useEffect(() => {
-        if (!simulationEnabled || simulationMode !== 'historical-range' || !simulationDateRange[0] || !simulationDateRange[1]) return undefined;
-        const timer = window.setTimeout(() => window.dispatchEvent(new CustomEvent('sabro:refreshIOL', { detail: { dateRange: { from: simulationDateRange[0].format('YYYY-MM-DD'), to: simulationDateRange[1].format('YYYY-MM-DD') } } })), 0);
-        return () => window.clearTimeout(timer);
-      }, [simulationEnabled, simulationMode, simulationDateRange]);
+      const [refreshCount, setRefreshCount] = useState(0);
 
       useEffect(() => {
         const updateStatus = (event) => setSimulationStatus(event.detail || { active: false, step: 0, totalSteps: 0, spot: null });
@@ -4498,12 +4509,15 @@
                 <DatePicker size="small" value={simulationDateRange[0]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([_, to]) => [value, to])} />
                 <span className="muted">Hasta</span>
                 <DatePicker size="small" value={simulationDateRange[1]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([from]) => [from, value])} />
-                <Button size="small" icon={<ReloadOutlined />} onClick={() => window.dispatchEvent(new CustomEvent('sabro:refreshIOL', { detail: { dateRange: { from: simulationDateRange[0]?.format('YYYY-MM-DD'), to: simulationDateRange[1]?.format('YYYY-MM-DD') } } }))} disabled={!simulationDateRange[0] || !simulationDateRange[1] || simulationStatus.active || simulationStatus.paused}>Actualizar IOL</Button>
+                <Button size="small" icon={<ReloadOutlined />} disabled={!simulationDateRange[0] || !simulationDateRange[1] || simulationStatus.active} onClick={() => setRefreshCount(n => n + 1)}>Actualizar IOL</Button>
               </div>
             ) : null}
             <div className="content">
               <StrategyPage
                 initialId={getStrategyIdFromPath()}
+                rangeFrom={simulationMode === 'historical-range' && simulationDateRange[0]?.format('YYYY-MM-DD')}
+                rangeTo={simulationMode === 'historical-range' && simulationDateRange[1]?.format('YYYY-MM-DD')}
+                refreshCount={refreshCount}
                 onStrategyNameChange={setStrategyName}
                 onSimulationEnabledChange={setSimulationEnabled}
               />
