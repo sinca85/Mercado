@@ -400,7 +400,9 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
   } catch (error) {
     console.warn(`No se pudo obtener cotizacion de ${strategy.underlying}: ${error.message}`);
   }
-  const spot = numberValue(strategy.spot, quote?.ultimoPrecio, quote?.ultimo, quote?.precio);
+  // The live/cached IOL quote must win over the historical spot stored with
+  // the strategy. The stored value is only a fallback when IOL is unavailable.
+  const spot = numberValue(quote?.ultimoPrecio, quote?.ultimo, quote?.precio, strategy.spot);
   const options = normalizeOptionsPanel(panel).filter((option) => {
     const underlyingOk = option.underlying === strategy.underlying;
     const monthOk = !strategy.monthCode || option.monthCode === strategy.monthCode;
