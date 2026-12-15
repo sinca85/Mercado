@@ -2095,7 +2095,7 @@
           try {
             const from = dayjs(range.from).subtract(240, 'day').format('YYYY-MM-DD');
             const response = await requestJson(`/api/historical/${encodeURIComponent(payloadRef.current?.strategy?.underlying || 'GGAL')}?days=260&fechaDesde=${from}&fechaHasta=${range.to}`);
-            const spot = historicalDailyBars(response).find((bar) => bar.time === range.from)?.close;
+            const spot = historicalDailyBars(response).filter((bar) => bar.time <= range.from).pop()?.close;
             if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
             setPayload((current) => ({ ...current, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
             message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
@@ -4137,13 +4137,24 @@
       const [simulationDays, setSimulationDays] = useState(30);
       const [simulationDaysTouched, setSimulationDaysTouched] = useState(false);
       const [simulationMode, setSimulationMode] = useState('historical');
-      const [simulationDateRange, setSimulationDateRange] = useState([null, null]);
+      const activeStrategyId = getStrategyIdFromPath();
+      const simulationDateRangeKey = `sabro:simulation-date-range:${activeStrategyId || 'current'}`;
+      const [simulationDateRange, setSimulationDateRange] = useState(() => {
+        try {
+          const saved = JSON.parse(localStorage.getItem(simulationDateRangeKey) || 'null');
+          return [saved?.from ? dayjs(saved.from) : null, saved?.to ? dayjs(saved.to) : null];
+        } catch { return [null, null]; }
+      });
+      useEffect(() => {
+        try {
+          localStorage.setItem(simulationDateRangeKey, JSON.stringify({ from: simulationDateRange[0]?.format('YYYY-MM-DD') || null, to: simulationDateRange[1]?.format('YYYY-MM-DD') || null }));
+        } catch { /* localStorage may be unavailable in private browsing */ }
+      }, [simulationDateRangeKey, simulationDateRange]);
       const [simulationStatus, setSimulationStatus] = useState({ active: false, paused: false, completed: false, manual: true, mode: 'historical', step: 0, totalSteps: 0, spot: null, previousSpot: null, initialSpot: null });
       const [simulationHistoryOpen, setSimulationHistoryOpen] = useState(false);
       const [simulationHistoryLoading, setSimulationHistoryLoading] = useState(false);
       const [simulationHistory, setSimulationHistory] = useState([]);
       const pageTitle = strategyName ? `Planilla Sabro - ${strategyName}` : 'Planilla Sabro';
-      const activeStrategyId = getStrategyIdFromPath();
 
       useEffect(() => {
         document.title = pageTitle;
