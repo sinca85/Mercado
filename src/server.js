@@ -403,11 +403,17 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
   // The live/cached IOL quote must win over the historical spot stored with
   // the strategy. The stored value is only a fallback when IOL is unavailable.
   const spot = numberValue(quote?.ultimoPrecio, quote?.ultimo, quote?.precio, strategy.spot);
-  const options = normalizeOptionsPanel(panel).filter((option) => {
+  const normalizedPanelOptions = normalizeOptionsPanel(panel);
+  const matchingUnderlyingOptions = normalizedPanelOptions.filter((option) => option.underlying === strategy.underlying);
+  const optionsForMonth = matchingUnderlyingOptions.filter((option) => {
     const underlyingOk = option.underlying === strategy.underlying;
     const monthOk = !strategy.monthCode || option.monthCode === strategy.monthCode;
     return underlyingOk && monthOk;
   });
+  // Some IOL responses use abbreviated month suffixes (for example D for
+  // December). Keep the selected month when possible, but never leave the
+  // base selectors empty if IOL returned contracts for the underlying.
+  const options = optionsForMonth.length ? optionsForMonth : matchingUnderlyingOptions;
   const calculation = calculateStrategy({
     strategy,
     options,
