@@ -2059,7 +2059,7 @@
         setLoading(true);
         try {
           const data = await requestJson(`/api/strategies/${strategyId}${force ? '?force=1' : ''}`);
-          setPayload(data);
+          setPayload((current) => ({ ...data, historicalSpotOverride: current?.historicalSpotOverride }));
           return data;
         } catch (error) {
           message.error(error.message);
@@ -2444,7 +2444,7 @@
             })
           });
           setId(data.strategy.id);
-          setPayload(data);
+          setPayload((current) => ({ ...data, historicalSpotOverride: current?.historicalSpotOverride }));
           window.history.pushState(null, '', `/inversas/${data.strategy.id}`);
         } catch (error) {
           message.error(error.message);
