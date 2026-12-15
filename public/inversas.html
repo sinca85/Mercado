@@ -2085,6 +2085,7 @@
             const response = await requestJson(`/api/historical/${encodeURIComponent(payloadRef.current?.strategy?.underlying || 'GGAL')}?days=260&fechaDesde=${from}&fechaHasta=${range.to}`);
             const spot = historicalDailyBars(response).filter((bar) => bar.time <= range.from).pop()?.close;
             if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
+            await loadStrategy(initialId, { force: true });
             setPayload((current) => ({ ...current, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
             message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
           } catch (error) { message.error(error.message); }
