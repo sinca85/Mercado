@@ -49,7 +49,9 @@ const MONTH_CODE_TO_MONTH = {
   OC: 9,
   O: 9,
   NO: 10,
-  DI: 11
+  N: 10,
+  DI: 11,
+  D: 11
 };
 
 const MONTH_LABELS = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];

@@ -4288,8 +4288,10 @@
       const [simulationEnabled, setSimulationEnabled] = useState(false);
       const [simulationDays, setSimulationDays] = useState(30);
       const [simulationDaysTouched, setSimulationDaysTouched] = useState(false);
-      const [simulationMode, setSimulationMode] = useState('historical');
       const activeStrategyId = getStrategyIdFromPath();
+      const simulationModeKey = `sabro:simulation-mode:${activeStrategyId || 'current'}`;
+      const [simulationMode, setSimulationMode] = useState(() => localStorage.getItem(simulationModeKey) || 'historical');
+      useEffect(() => { localStorage.setItem(simulationModeKey, simulationMode); }, [simulationModeKey, simulationMode]);
       const simulationDateRangeKey = `sabro:simulation-date-range:${activeStrategyId || 'current'}`;
       const [simulationDateRange, setSimulationDateRange] = useState(() => {
         try {
@@ -4311,6 +4313,12 @@
       useEffect(() => {
         document.title = pageTitle;
       }, [pageTitle]);
+
+      useEffect(() => {
+        if (!simulationEnabled || simulationMode !== 'historical-range' || !simulationDateRange[0] || !simulationDateRange[1]) return undefined;
+        const timer = window.setTimeout(() => window.dispatchEvent(new CustomEvent('sabro:refreshIOL', { detail: { dateRange: { from: simulationDateRange[0].format('YYYY-MM-DD'), to: simulationDateRange[1].format('YYYY-MM-DD') } } })), 0);
+        return () => window.clearTimeout(timer);
+      }, [simulationEnabled, simulationMode, simulationDateRange]);
 
       useEffect(() => {
         const updateStatus = (event) => setSimulationStatus(event.detail || { active: false, step: 0, totalSteps: 0, spot: null });
