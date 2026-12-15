@@ -2076,6 +2076,22 @@
         loadStrategy(initialId);
       }, [initialId]);
 
+      useEffect(() => {
+        const refresh = async (event) => {
+          const range = event.detail?.dateRange;
+          if (!range?.from || !range?.to) return loadStrategy(initialId, { force: true });
+          try {
+            const historical = await historicalDataForSimulation({ underlying: payloadRef.current?.strategy?.underlying || 'GGAL', days: 1, dateRange: range });
+            const spot = historical.simulationSourceBars[0]?.close;
+            if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
+            setPayload((current) => ({ ...current, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
+            message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
+          } catch (error) { message.error(error.message); }
+        };
+        window.addEventListener('sabro:refreshIOL', refresh);
+        return () => window.removeEventListener('sabro:refreshIOL', refresh);
+      }, [initialId]);
+
       useEffect(() => () => {
         if (recalcTimerRef.current) clearTimeout(recalcTimerRef.current);
         if (simulationTimerRef.current) clearInterval(simulationTimerRef.current);
@@ -2202,7 +2218,8 @@
             const simulationSourceBars = requestedBars;
             const historyBars = priorBars;
             const changes = simulationSourceBars.map((bar, index) => {
-              const previous = index === 0 ? historyBars[historyBars.length - 1] : simulationSourceBars[index - 1];
+              if (index === 0) return null;
+              const previous = simulationSourceBars[index - 1];
               return previous?.close > 0 && bar.close > 0 ? (bar.close / previous.close) - 1 : null;
             }).filter((value) => Number.isFinite(value));
             return { changes, historyBars, simulationSourceBars, range: { fechaDesde: dateRange.from, fechaHasta: dateRange.to }, requestRange: range };
@@ -2213,9 +2230,9 @@
         async function startSimulation(event) {
           const currentPayload = payloadRef.current;
           const currentId = idRef.current;
-          const totalSteps = Math.max(1, Math.min(260, Number(event.detail?.days || 30)));
+          let totalSteps = Math.max(1, Math.min(260, Number(event.detail?.days || 30)));
           const mode = event.detail?.mode === 'historical' || event.detail?.mode === 'historical-range' ? event.detail.mode : 'random';
-          const startSpot = Number(currentPayload?.calculation?.spot || currentPayload?.strategy?.targetSpot || 0);
+          let startSpot = Number(currentPayload?.calculation?.spot || currentPayload?.strategy?.targetSpot || 0);
           if (!(startSpot > 0)) {
             message.error('No hay spot base para iniciar la simulacion.');
             return;
@@ -2234,6 +2251,10 @@
               historicalBars = historicalData.historyBars;
               historicalSimulationBars = historicalData.simulationSourceBars;
               historicalRange = historicalData.range;
+              if (mode === 'historical-range' && historicalSimulationBars[0]?.close > 0) {
+                startSpot = historicalSimulationBars[0].close;
+                totalSteps = Math.max(1, Math.min(260, historicalChanges.length));
+              }
               if (historicalChanges.length < totalSteps) {
                 message.warning('No hubo suficientes datos historicos. Uso modo aleatorio.');
               }
@@ -4424,14 +4445,6 @@
                         onChange={(checked) => setSimulationMode(checked ? 'historical' : 'historical-range')}
                       />
                     </Space>
-                    {simulationMode === 'historical-range' ? (
-                      <Space size={4}>
-                        <span className="muted">Desde</span>
-                        <DatePicker size="small" value={simulationDateRange[0]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([_, to]) => [value, to])} />
-                        <span className="muted">Hasta</span>
-                        <DatePicker size="small" value={simulationDateRange[1]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([from]) => [from, value])} />
-                      </Space>
-                    ) : null}
                     <Button icon={<PlayCircleOutlined />} onClick={startSimulation} disabled={simulationStatus.active || simulationStatus.paused}>
                       {simulationStatus.active || simulationStatus.paused ? `Sim ${simulationStatus.step}/${simulationStatus.totalSteps}` : 'Iniciar simulacion'}
                     </Button>
@@ -4450,6 +4463,16 @@
                 <Button href="/inversas" type="primary">Nueva inversa</Button>
               </Space>
             </header>
+            {simulationEnabled && simulationMode === 'historical-range' ? (
+              <div className="toolbar" style={{ padding: '8px 16px', borderBottom: '1px solid #334259', justifyContent: 'center' }}>
+                <span className="muted">Período histórico</span>
+                <span className="muted">Desde</span>
+                <DatePicker size="small" value={simulationDateRange[0]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([_, to]) => [value, to])} />
+                <span className="muted">Hasta</span>
+                <DatePicker size="small" value={simulationDateRange[1]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([from]) => [from, value])} />
+                <Button size="small" icon={<ReloadOutlined />} onClick={() => window.dispatchEvent(new CustomEvent('sabro:refreshIOL', { detail: { dateRange: { from: simulationDateRange[0]?.format('YYYY-MM-DD'), to: simulationDateRange[1]?.format('YYYY-MM-DD') } } }))} disabled={!simulationDateRange[0] || !simulationDateRange[1] || simulationStatus.active || simulationStatus.paused}>Actualizar IOL</Button>
+              </div>
+            ) : null}
             <div className="content">
               <StrategyPage
                 initialId={getStrategyIdFromPath()}
