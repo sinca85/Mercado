@@ -421,7 +421,9 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
   // Some IOL responses use abbreviated month suffixes (for example D for
   // December). Keep the selected month when possible, but never leave the
   // base selectors empty if IOL returned contracts for the underlying.
-  const options = optionsForMonth.length ? optionsForMonth : matchingUnderlyingOptions;
+  // Return the complete underlying chain. The browser applies the selected
+  // expiry filter using the same aliases it displays in the month selector.
+  const options = matchingUnderlyingOptions;
   const calculation = calculateStrategy({
     strategy,
     options,

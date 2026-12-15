@@ -2477,15 +2477,19 @@
 
       const strategy = payload.strategy;
       const rawChainOptions = payload.chain.options || [];
+      const monthAliases = { ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR', ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN', JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE', OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI', D: 'DI' };
+      const selectedMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
+      const monthChainOptions = rawChainOptions.filter((option) => !selectedMonthCode || option.monthCode === selectedMonthCode);
       const fixedLegs = makeFixedLegs(strategy.legs);
       const fixedHistory = makeFixedHistory(strategy.history);
       const simulationSpot = simulation.spot || null;
       const simulatedNow = simulation.simulatedNow || Date.now();
       const isSimulationTradingMode = Boolean(strategy.simulationEnabled);
       const shouldSimulateChain = simulationSpot && Number(simulation.step || 0) > 0;
+      const baseChainOptions = monthChainOptions.length ? monthChainOptions : rawChainOptions;
       const chainOptions = shouldSimulateChain
-        ? simulateOptionChain(rawChainOptions, simulationSpot, strategy, simulatedNow)
-        : rawChainOptions;
+        ? simulateOptionChain(baseChainOptions, simulationSpot, strategy, simulatedNow)
+        : baseChainOptions;
       const calculationLegs = includeStrategyLoad
         ? fixedLegs
         : fixedLegs.map((leg) => ({ ...leg, quantity: '', manualPrice: '' }));
