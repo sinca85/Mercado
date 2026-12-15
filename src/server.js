@@ -252,6 +252,23 @@ app.get('/api/historical/:symbol', async (req, res) => {
   }
 });
 
+app.get('/api/historical-options', async (req, res) => {
+  try {
+    const symbols = String(req.query.symbols || '').split(',').map((symbol) => symbol.trim().toUpperCase()).filter(Boolean).slice(0, 160);
+    const fechaDesde = String(req.query.fechaDesde || '');
+    const fechaHasta = String(req.query.fechaHasta || fechaDesde);
+    if (!symbols.length || !fechaDesde) return res.status(400).json({ ok: false, error: 'Faltan symbols o fechaDesde.' });
+    const entries = await Promise.all(symbols.map(async (symbol) => {
+      try {
+        const data = await getHistoricalQuotes({ market: 'BCBA', symbol, fechaDesde, fechaHasta, ajustada: 'sinAjustar' });
+        const latest = Array.isArray(data) ? data[data.length - 1] : null;
+        return [symbol, latest ? { last: numberValue(latest.ultimoPrecio, latest.ultimo, latest.precio), fechaHora: latest.fechaHora } : null];
+      } catch { return [symbol, null]; }
+    }));
+    res.json({ ok: true, requested: { symbols, fechaDesde, fechaHasta }, receivedAt: new Date().toISOString(), data: Object.fromEntries(entries) });
+  } catch (error) { sendError(res, error); }
+});
+
 app.get('/api/option-chains', async (req, res) => {
   try {
     const instrumento = String(req.query.instrumento || 'Opciones');

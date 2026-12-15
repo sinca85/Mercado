@@ -2059,7 +2059,7 @@
         setLoading(true);
         try {
           const data = await requestJson(`/api/strategies/${strategyId}${force ? '?force=1' : ''}`);
-          setPayload((current) => ({ ...data, historicalSpotOverride: current?.historicalSpotOverride }));
+          setPayload((current) => ({ ...data, historicalSpotOverride: current?.historicalSpotOverride, historicalOptionOverrides: current?.historicalOptionOverrides }));
           return data;
         } catch (error) {
           message.error(error.message);
@@ -2082,8 +2082,11 @@
             const response = await requestJson(`/api/historical/${encodeURIComponent(payloadRef.current?.strategy?.underlying || 'GGAL')}?days=260&fechaDesde=${from}&fechaHasta=${range.to}`);
             const spot = historicalDailyBars(response).filter((bar) => bar.time <= range.from).pop()?.close;
             if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
-            await loadStrategy(initialId, { force: true });
-            setPayload((current) => ({ ...current, historicalSpotOverride: spot, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
+            const refreshed = await loadStrategy(initialId, { force: true });
+            const symbols = (refreshed?.chain?.options || []).map((option) => option.symbol).filter(Boolean);
+            const optionOverrides = await requestJson(`/api/historical-options?symbols=${encodeURIComponent(symbols.join(','))}&fechaDesde=${range.from}&fechaHasta=${range.from}`);
+            const options = (refreshed?.chain?.options || []).map((option) => ({ ...option, ...(optionOverrides?.[option.symbol] || {}) }));
+            setPayload((current) => ({ ...refreshed, historicalSpotOverride: spot, historicalOptionOverrides: optionOverrides, chain: { ...refreshed.chain, options }, strategy: { ...refreshed.strategy, spot }, calculation: { ...refreshed.calculation, spot } }));
             message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
           } catch (error) { message.error(error.message); }
         };
@@ -2473,7 +2476,7 @@
       if (loading || !payload) return <Spin tip="Cargando estrategia..." fullscreen />;
 
       const strategy = payload.strategy;
-      const rawChainOptions = payload.chain.options || [];
+      const rawChainOptions = (payload.chain.options || []).map((option) => ({ ...option, ...(payload.historicalOptionOverrides?.[option.symbol] || {}) }));
       const monthAliases = { ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR', ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN', JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE', OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI', D: 'DI' };
       const selectedMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
       const monthChainOptions = rawChainOptions.filter((option) => !selectedMonthCode || option.monthCode === selectedMonthCode);
