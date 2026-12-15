@@ -792,7 +792,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.25.7/babel.min.js"></script>
   <script type="text/babel">
     const { useEffect, useMemo, useRef, useState } = React;
-    const { Button, ConfigProvider, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Tooltip, message, theme } = antd;
+    const { Button, ConfigProvider, DatePicker, Empty, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Spin, Switch, Table, Tag, Tooltip, message, theme } = antd;
     const { PauseCircleOutlined, PlayCircleOutlined, ReloadOutlined, SaveOutlined, SendOutlined, UploadOutlined } = icons;
 
     const UNDERLYINGS = ['GGAL', 'YPFD', 'COME', 'PAMP', 'BMA', 'ALUA', 'SUPV'];
@@ -2196,9 +2196,11 @@
           }
         }
 
-        async function historicalDataForSimulation({ underlying, days }) {
+        async function historicalDataForSimulation({ underlying, days, dateRange }) {
           const historyCount = 120;
-          const range = randomHistoricalRequestRange(days, historyCount);
+          const range = dateRange?.from && dateRange?.to
+            ? { fechaDesde: isoDateFromTime(dayjs(dateRange.from).subtract(240, 'day').valueOf()), fechaHasta: dateRange.to }
+            : randomHistoricalRequestRange(days, historyCount);
           const params = new URLSearchParams({
             days: String(Math.max(days + historyCount, 180)),
             fechaDesde: range.fechaDesde,
@@ -2206,6 +2208,17 @@
           });
           const response = await requestJson(`/api/historical/${encodeURIComponent(underlying || 'GGAL')}?${params.toString()}`);
           const windowData = historicalSimulationWindow(response, days, historyCount);
+          if (dateRange?.from && dateRange?.to) {
+            const allBars = historicalDailyBars(response);
+            const requestedBars = allBars.filter((bar) => bar.time >= dateRange.from && bar.time <= dateRange.to);
+            const historyBars = allBars.filter((bar) => bar.time < dateRange.from).slice(-historyCount);
+            const simulationSourceBars = requestedBars;
+            const changes = simulationSourceBars.map((bar, index) => {
+              const previous = index === 0 ? historyBars[historyBars.length - 1] : simulationSourceBars[index - 1];
+              return previous?.close > 0 && bar.close > 0 ? (bar.close / previous.close) - 1 : null;
+            }).filter((value) => Number.isFinite(value));
+            return { changes, historyBars, simulationSourceBars, range: { fechaDesde: dateRange.from, fechaHasta: dateRange.to }, requestRange: range };
+          }
           return { ...windowData, range: windowData.range || range, requestRange: range };
         }
 
@@ -2213,7 +2226,7 @@
           const currentPayload = payloadRef.current;
           const currentId = idRef.current;
           const totalSteps = Math.max(1, Math.min(260, Number(event.detail?.days || 30)));
-          const mode = event.detail?.mode === 'historical' ? 'historical' : 'random';
+          const mode = event.detail?.mode === 'historical' || event.detail?.mode === 'historical-range' ? event.detail.mode : 'random';
           const startSpot = Number(currentPayload?.calculation?.spot || currentPayload?.strategy?.targetSpot || 0);
           if (!(startSpot > 0)) {
             message.error('No hay spot base para iniciar la simulacion.');
@@ -2226,9 +2239,9 @@
           let historicalBars = [];
           let historicalSimulationBars = [];
           let historicalRange = null;
-          if (mode === 'historical') {
+          if (mode === 'historical' || mode === 'historical-range') {
             try {
-              const historicalData = await historicalDataForSimulation({ underlying: currentPayload?.strategy?.underlying || 'GGAL', days: totalSteps });
+              const historicalData = await historicalDataForSimulation({ underlying: currentPayload?.strategy?.underlying || 'GGAL', days: totalSteps, dateRange: event.detail?.dateRange });
               historicalChanges = historicalData.changes;
               historicalBars = historicalData.historyBars;
               historicalSimulationBars = historicalData.simulationSourceBars;
@@ -2277,7 +2290,7 @@
             strategyId: currentId,
             strategyName: currentPayload?.strategy?.name || '',
             underlying: currentPayload?.strategy?.underlying || 'GGAL',
-            mode: historicalChanges.length >= totalSteps ? 'historical' : 'random',
+            mode: historicalChanges.length >= totalSteps ? mode : 'random',
             historicalRange,
             step: 0,
             totalSteps,
@@ -2295,7 +2308,7 @@
             initialSpot: startSpot,
             simulatedDates,
             manual: true,
-            mode: historicalChanges.length >= totalSteps ? 'historical' : 'random',
+            mode: historicalChanges.length >= totalSteps ? mode : 'random',
             paused: false,
             chartState,
             savedHistory: false
@@ -4102,6 +4115,7 @@
       const [simulationDays, setSimulationDays] = useState(30);
       const [simulationDaysTouched, setSimulationDaysTouched] = useState(false);
       const [simulationMode, setSimulationMode] = useState('historical');
+      const [simulationDateRange, setSimulationDateRange] = useState([null, null]);
       const [simulationStatus, setSimulationStatus] = useState({ active: false, paused: false, completed: false, manual: true, mode: 'historical', step: 0, totalSteps: 0, spot: null, previousSpot: null, initialSpot: null });
       const [simulationHistoryOpen, setSimulationHistoryOpen] = useState(false);
       const [simulationHistoryLoading, setSimulationHistoryLoading] = useState(false);
@@ -4130,7 +4144,7 @@
 
       function startSimulation() {
         window.dispatchEvent(new CustomEvent('sabro:startSimulation', {
-          detail: { days: simulationDays, mode: simulationMode }
+          detail: { days: simulationDays, mode: simulationMode, dateRange: simulationMode === 'historical-range' ? { from: simulationDateRange[0]?.format('YYYY-MM-DD'), to: simulationDateRange[1]?.format('YYYY-MM-DD') } : null }
         }));
       }
 
@@ -4264,9 +4278,17 @@
                         size="small"
                         checked={simulationMode === 'historical'}
                         disabled={simulationStatus.active || simulationStatus.paused}
-                        onChange={(checked) => setSimulationMode(checked ? 'historical' : 'random')}
+                        onChange={(checked) => setSimulationMode(checked ? 'historical' : 'historical-range')}
                       />
                     </Space>
+                    {simulationMode === 'historical-range' ? (
+                      <Space size={4}>
+                        <span className="muted">Desde</span>
+                        <DatePicker size="small" value={simulationDateRange[0]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([_, to]) => [value, to])} />
+                        <span className="muted">Hasta</span>
+                        <DatePicker size="small" value={simulationDateRange[1]} disabled={simulationStatus.active || simulationStatus.paused} onChange={(value) => setSimulationDateRange(([from]) => [from, value])} />
+                      </Space>
+                    ) : null}
                     <Button icon={<PlayCircleOutlined />} onClick={startSimulation} disabled={simulationStatus.active || simulationStatus.paused}>
                       {simulationStatus.active || simulationStatus.paused ? `Sim ${simulationStatus.step}/${simulationStatus.totalSteps}` : 'Iniciar simulacion'}
                     </Button>
