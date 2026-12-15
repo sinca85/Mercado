@@ -3078,11 +3078,10 @@
 
       function marketPremiumForLeg(leg) {
         const contract = contractForLeg(leg);
-        return parseNumeric(leg.result?.currentPrice)
-          ?? parseNumeric(contract?.mark)
-          ?? parseNumeric(contract?.last)
-          ?? parseNumeric(contract?.ask)
-          ?? parseNumeric(contract?.bid);
+        const values = [leg.result?.currentPrice, contract?.mark, contract?.last, contract?.ask, contract?.bid]
+          .map(parseNumeric)
+          .filter((value) => value !== null && value > 0);
+        return values[0] ?? null;
       }
 
       function displayPremiumForLeg(leg) {
