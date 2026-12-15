@@ -951,11 +951,8 @@
     }
 
     function optionMark(option) {
-      return parseNumeric(option?.mark)
-        ?? parseNumeric(option?.last)
-        ?? parseNumeric(option?.ask)
-        ?? parseNumeric(option?.bid)
-        ?? 0;
+      const values = [option?.mark, option?.last, option?.ask, option?.bid].map(parseNumeric).filter((value) => value !== null && value > 0);
+      return values[0] ?? 0;
     }
 
     function theoreticalOptionPrice(option, spot, strategy, simulatedNow = Date.now()) {
@@ -2098,7 +2095,7 @@
             const spot = historicalDailyBars(response).filter((bar) => bar.time <= range.from).pop()?.close;
             if (!(spot > 0)) throw new Error('No hay cotización histórica para la fecha Desde.');
             await loadStrategy(initialId, { force: true });
-            setPayload((current) => ({ ...current, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
+            setPayload((current) => ({ ...current, historicalSpotOverride: spot, strategy: { ...current.strategy, spot }, calculation: { ...current.calculation, spot } }));
             message.success(`IOL actualizado al ${range.from}: ${formatNumber(spot, 2)}`);
           } catch (error) { message.error(error.message); }
         };
@@ -2525,7 +2522,7 @@
       const calculation = calculateLocalStrategySnapshot({
         strategy: { ...strategy, legs: calculationLegs, history: fixedHistory },
         options: chainOptions,
-        spot: simulationSpot || payload.calculation?.spot || strategy.targetSpot || 0,
+        spot: simulationSpot || payload.historicalSpotOverride || payload.calculation?.spot || strategy.targetSpot || 0,
         simulatedNow
       });
       if (strategy.legs.length !== fixedLegs.length || strategy.legs.some((leg, index) => leg.id !== fixedLegs[index].id || leg.type !== fixedLegs[index].type)) {
