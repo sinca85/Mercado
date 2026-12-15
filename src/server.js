@@ -405,9 +405,17 @@ async function buildStrategyPayload(strategy, { forceMarketData = false } = {}) 
   const spot = numberValue(quote?.ultimoPrecio, quote?.ultimo, quote?.precio, strategy.spot);
   const normalizedPanelOptions = normalizeOptionsPanel(panel);
   const matchingUnderlyingOptions = normalizedPanelOptions.filter((option) => option.underlying === strategy.underlying);
+  const monthAliases = {
+    ENE: 'EN', ENERO: 'EN', FEB: 'FE', FEBRERO: 'FE', MAR: 'MR', MARZO: 'MR',
+    ABR: 'AB', ABRIL: 'AB', MAY: 'MY', MAYO: 'MY', JUN: 'JN', JUNIO: 'JN',
+    JUL: 'JL', JULIO: 'JL', AGO: 'AG', AGOSTO: 'AG', SEP: 'SE', SEPTIEMBRE: 'SE',
+    OCT: 'OC', OCTUBRE: 'OC', NOV: 'NO', NOVIEMBRE: 'NO', DIC: 'DI', DICIEMBRE: 'DI',
+    D: 'DI'
+  };
+  const targetMonthCode = monthAliases[String(strategy.monthCode || '').toUpperCase()] || String(strategy.monthCode || '').toUpperCase();
   const optionsForMonth = matchingUnderlyingOptions.filter((option) => {
     const underlyingOk = option.underlying === strategy.underlying;
-    const monthOk = !strategy.monthCode || option.monthCode === strategy.monthCode;
+    const monthOk = !targetMonthCode || option.monthCode === targetMonthCode;
     return underlyingOk && monthOk;
   });
   // Some IOL responses use abbreviated month suffixes (for example D for
